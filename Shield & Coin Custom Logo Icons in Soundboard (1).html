@@ -1,0 +1,2662 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Documents Soundboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --accent: #3b82f6;
+            --accent-glow: rgba(59, 130, 246, 0.45);
+            --light-intensity: 1;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100dvh;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #09090b;
+            color: #fafafa;
+            overflow: hidden;
+        }
+
+        .app-grid {
+            background-size: 36px 36px;
+            background-image:
+                linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        }
+
+        .ambient-backdrop {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            opacity: calc(0.26 * var(--light-intensity));
+            background: radial-gradient(circle at 50% 25%, var(--accent) 0%, transparent 68%);
+            transition: background 0.25s ease, opacity 0.25s ease;
+        }
+
+        #board-shell {
+            position: relative;
+            z-index: 10;
+            width: 100%;
+            height: 100dvh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        #pads-grid {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            overscroll-behavior: contain;
+            align-content: start;
+        }
+
+        .sound-btn {
+            position: relative;
+            overflow: hidden;
+            user-select: none;
+            touch-action: pan-y;
+            cursor: pointer;
+            background: linear-gradient(180deg, rgba(24, 24, 27, 0.95) 0%, rgba(15, 15, 18, 0.98) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.2s ease, filter 0.2s ease;
+        }
+
+        .sound-btn:hover {
+            border-color: var(--accent);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 calc(16px * var(--light-intensity)) var(--accent-glow);
+        }
+
+        .sound-btn.is-pressed {
+            transform: scale(0.94);
+            border-color: var(--accent);
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65), 0 0 calc(22px * var(--light-intensity)) var(--accent-glow);
+        }
+
+        /* Lock non-active pads while playback & animation are running */
+        #pads-grid.is-playback-locked .sound-btn:not(.is-playing-pad) {
+            opacity: 0.4;
+            filter: grayscale(0.45);
+            pointer-events: none;
+            cursor: not-allowed;
+        }
+
+        .sound-btn.is-playing-pad {
+            border-color: var(--accent);
+            box-shadow: 0 0 calc(20px * var(--light-intensity)) var(--accent-glow);
+        }
+
+        /* Mini progress indicator per pad */
+        .btn-loader-track {
+            position: absolute;
+            left: 6px;
+            right: 6px;
+            bottom: 4px;
+            height: 3px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.07);
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .btn-loader-fill {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: 999px;
+            background: var(--accent);
+            transform: scaleX(0);
+            transform-origin: left center;
+            will-change: transform;
+        }
+
+        .ui-btn {
+            cursor: pointer;
+            user-select: none;
+            transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+        }
+
+        .ui-btn:active {
+            transform: scale(0.96);
+        }
+
+        /* Playback stage: hidden at rest, smooth fade + scale when active */
+        #fx-stage {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100dvh;
+            z-index: 950;
+            pointer-events: none;
+            visibility: hidden;
+            opacity: 0;
+            transform: translate3d(0, 0, 0) scale(0.96);
+            background: radial-gradient(circle at 50% 45%, rgba(20, 24, 38, 0.96) 0%, rgba(9, 9, 11, 0.99) 100%);
+            will-change: opacity, transform, visibility;
+            contain: strict;
+            transition:
+                opacity 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                visibility 0s linear 0.28s;
+        }
+
+        #fx-stage.is-active {
+            visibility: visible;
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+            transition:
+                opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+                transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+                visibility 0s linear 0s;
+        }
+
+        /* Capture taps only when Scanner is in "Ожидание запроса" */
+        #fx-stage.is-active.is-awaiting-confirm {
+            pointer-events: auto;
+            cursor: pointer;
+        }
+
+        #fx-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            transform: translateZ(0);
+        }
+
+        #fx-label {
+            position: fixed;
+            left: 50%;
+            bottom: max(24px, env(safe-area-inset-bottom, 24px));
+            transform: translate3d(-50%, 0, 0);
+            padding: 8px 16px;
+            border-radius: 999px;
+            background: rgba(15, 15, 20, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            white-space: nowrap;
+            pointer-events: none;
+            will-change: transform;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        }
+
+        /* Settings modal */
+        #settings-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 1100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            background: rgba(0, 0, 0, 0.72);
+            backdrop-filter: blur(8px);
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transition: opacity 0.2s ease, visibility 0s linear 0.2s;
+        }
+
+        #settings-backdrop.is-open {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transition: opacity 0.2s ease, visibility 0s linear 0s;
+        }
+
+        .light-range {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 6px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.14);
+            outline: none;
+        }
+
+        .light-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--accent);
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 12px var(--accent-glow);
+        }
+    </style>
+</head>
+<body class="app-grid">
+    <div class="ambient-backdrop" aria-hidden="true"></div>
+
+    <!-- Main 33-pad soundboard menu -->
+    <main id="board-shell" class="p-3 sm:p-5 gap-3">
+        <header class="w-full max-w-4xl mx-auto flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
+                <h1 class="text-sm sm:text-lg font-black tracking-tight text-white truncate">
+                    Documents Soundboard
+                </h1>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="board-fps-badge" class="text-[11px] font-mono font-bold px-2.5 py-1 rounded-xl bg-zinc-900 border border-zinc-800 text-emerald-400">
+                    60 FPS
+                </span>
+                <button id="btn-open-settings" type="button"
+                        class="ui-btn px-3 py-2 rounded-xl text-xs font-bold bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700">
+                    ⚙ Настройки
+                </button>
+            </div>
+        </header>
+
+        <!-- Scrollable 4-column grid of 33 sound pads -->
+        <div id="pads-grid" class="w-full max-w-4xl mx-auto grid grid-cols-4 gap-2 sm:gap-2.5 pb-6">
+            <button type="button" data-sound="1" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">1</span>
+                <span class="text-lg sm:text-xl leading-none text-emerald-400">✓</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Галочка</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="2" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">2</span>
+                <span class="text-lg sm:text-xl leading-none text-red-400">✕</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Крестик</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="+" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">+</span>
+                <span class="text-lg sm:text-xl leading-none text-blue-400">+</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Плюсик</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="-" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">-</span>
+                <span class="text-lg sm:text-xl leading-none text-orange-400">−</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Минусик</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="5" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">5</span>
+                <span class="text-lg sm:text-xl leading-none">💵</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Деньги</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="!" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-rose-400 self-end leading-none">!</span>
+                <span class="text-lg sm:text-xl leading-none">🦠</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-rose-200 truncate max-w-full">Внимание: вирус</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="7" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">7</span>
+                <span class="text-lg sm:text-xl leading-none">✅</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Успех</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="8" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">8</span>
+                <span class="text-lg sm:text-xl leading-none">❌</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Ошибка</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="9" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">9</span>
+                <span class="text-lg sm:text-xl leading-none">🔓</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Открыто</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="0" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">0</span>
+                <span class="text-lg sm:text-xl leading-none">🔒</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Замок</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="q" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">Q</span>
+                <span class="text-lg sm:text-xl leading-none">🔥</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Буст</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="w" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">W</span>
+                <span class="text-lg sm:text-xl leading-none">⚡</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Импульс</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="e" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">E</span>
+                <span class="text-lg sm:text-xl leading-none">💜</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Вайб</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="r" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">R</span>
+                <span class="text-lg sm:text-xl leading-none">⭐</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Комбо</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="t" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">T</span>
+                <span class="text-lg sm:text-xl leading-none">📡</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Скан</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="y" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">Y</span>
+                <span class="text-lg sm:text-xl leading-none">💥</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Бум</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="z" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">Z</span>
+                <span class="text-lg sm:text-xl leading-none">🦘</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Прыжок</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="x" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">X</span>
+                <span class="text-lg sm:text-xl leading-none">🔫</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Лазер</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="c" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">C</span>
+                <svg class="w-5 h-5 sm:w-6 sm:h-6 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="coinGradLogo" x1="4" y1="3" x2="24" y2="25" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#fde047"/>
+                            <stop offset="55%" stop-color="#f59e0b"/>
+                            <stop offset="100%" stop-color="#d97706"/>
+                        </linearGradient>
+                    </defs>
+                    <circle cx="14" cy="14" r="10.5" fill="url(#coinGradLogo)" stroke="#fef08a" stroke-width="1.2"/>
+                    <circle cx="14" cy="14" r="7.6" stroke="#78350f" stroke-opacity="0.45" stroke-width="1"/>
+                    <path d="M14 8.2C14.6 11.4 16.6 13.4 19.8 14C16.6 14.6 14.6 16.6 14 19.8C13.4 16.6 11.4 14.6 8.2 14C11.4 13.4 13.4 11.4 14 8.2Z" fill="#fffbeb"/>
+                </svg>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Монета+</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="v" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">V</span>
+                <span class="text-lg sm:text-xl leading-none">👾</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Глитч</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="b" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">B</span>
+                <svg class="w-5 h-5 sm:w-6 sm:h-6 shrink-0" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="shieldGradLogo" x1="5" y1="3" x2="23" y2="25" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#93c5fd"/>
+                            <stop offset="55%" stop-color="#3b82f6"/>
+                            <stop offset="100%" stop-color="#1d4ed8"/>
+                        </linearGradient>
+                    </defs>
+                    <path d="M14 3.5L22.5 7V13.6C22.5 19.3 18.8 23.2 14 24.8C9.2 23.2 5.5 19.3 5.5 13.6V7L14 3.5Z" fill="url(#shieldGradLogo)" stroke="#dbeafe" stroke-width="1.2" stroke-linejoin="round"/>
+                    <path d="M14 8.6C14.5 11.4 16.3 13.2 19.1 13.7C16.3 14.2 14.5 16 14 18.8C13.5 16 11.7 14.2 8.9 13.7C11.7 13.2 13.5 11.4 14 8.6Z" fill="#eff6ff"/>
+                </svg>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Щит</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="n" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">N</span>
+                <span class="text-lg sm:text-xl leading-none">🌀</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Варп</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="m" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">M</span>
+                <span class="text-lg sm:text-xl leading-none">🏆</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Победа</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="/" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">/</span>
+                <span class="text-lg sm:text-xl leading-none">📶</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Связь</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="f" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">F</span>
+                <span class="text-lg sm:text-xl leading-none">📜</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Запечатано</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="g" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">G</span>
+                <span class="text-lg sm:text-xl leading-none">🔄</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Обновленно</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="h" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">H</span>
+                <span class="text-lg sm:text-xl leading-none">📥</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Загрузка</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="j" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">J</span>
+                <span class="text-lg sm:text-xl leading-none">📈</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Доход поднялся</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="k" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">K</span>
+                <span class="text-lg sm:text-xl leading-none">📉</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Доход опустился</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="l" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">L</span>
+                <span class="text-lg sm:text-xl leading-none">🔔</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Уведомление</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="u" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">U</span>
+                <span class="text-lg sm:text-xl leading-none">✍️</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Подписано</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="i" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">I</span>
+                <span class="text-lg sm:text-xl leading-none">📊</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Отчёт готов</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+
+            <button type="button" data-sound="p" class="sound-btn rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center gap-1">
+                <span class="text-[10px] font-mono text-zinc-500 self-end leading-none">P</span>
+                <span class="text-lg sm:text-xl leading-none">✨</span>
+                <span class="text-[10px] sm:text-[11px] font-bold text-zinc-100 truncate max-w-full">Готово</span>
+                <span class="btn-loader-track" aria-hidden="true"><span class="btn-loader-fill"></span></span>
+            </button>
+        </div>
+    </main>
+
+    <!-- Fullscreen playback & animation overlay -->
+    <div id="fx-stage" aria-hidden="true">
+        <canvas id="fx-canvas"></canvas>
+        <div id="fx-label">Готово</div>
+    </div>
+
+    <!-- Settings modal -->
+    <div id="settings-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="w-full max-w-md flex flex-col gap-4 bg-zinc-900 border border-zinc-800 rounded-3xl p-5 shadow-2xl">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                    <h2 id="settings-title" class="text-lg font-extrabold text-white">Настройки</h2>
+                    <p id="settings-live-fps-text" class="text-xs font-mono text-emerald-400 mt-0.5">Текущий FPS: 60</p>
+                </div>
+                <button id="btn-close-settings" type="button"
+                        class="ui-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700">
+                    ✕ Закрыть
+                </button>
+            </div>
+
+            <div class="space-y-2 p-3 rounded-2xl bg-zinc-950/80 border border-zinc-800">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-zinc-200">Частота кадров</span>
+                    <span id="settings-fps-label" class="text-xs font-mono font-bold text-zinc-400">60 FPS</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                    <button type="button" data-fps="30" class="fps-btn py-2 rounded-xl text-xs font-bold border border-zinc-800 bg-zinc-900 text-zinc-300">30 FPS</button>
+                    <button type="button" data-fps="60" class="fps-btn py-2 rounded-xl text-xs font-bold border border-zinc-800 bg-zinc-900 text-zinc-300">60 FPS</button>
+                    <button type="button" data-fps="120" class="fps-btn py-2 rounded-xl text-xs font-bold border border-zinc-800 bg-zinc-900 text-zinc-300">120+ FPS</button>
+                </div>
+            </div>
+
+            <div class="space-y-2.5 p-3 rounded-2xl bg-zinc-950/80 border border-zinc-800">
+                <div class="flex items-center justify-between">
+                    <label for="lighting-slider" class="text-xs font-bold text-zinc-200">Освещение</label>
+                    <span id="lighting-value" class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-zinc-800 text-zinc-100">100%</span>
+                </div>
+                <input id="lighting-slider" type="range" min="0" max="150" step="5" value="100" class="light-range w-full">
+
+                <div class="grid grid-cols-4 gap-2 pt-1">
+                    <button type="button" data-theme="blue" class="theme-btn py-2 px-1.5 rounded-xl text-[11px] font-bold border border-zinc-800 bg-zinc-900 text-zinc-200">Синий</button>
+                    <button type="button" data-theme="emerald" class="theme-btn py-2 px-1.5 rounded-xl text-[11px] font-bold border border-zinc-800 bg-zinc-900 text-zinc-200">Изумруд</button>
+                    <button type="button" data-theme="purple" class="theme-btn py-2 px-1.5 rounded-xl text-[11px] font-bold border border-zinc-800 bg-zinc-900 text-zinc-200">Фиолет</button>
+                    <button type="button" data-theme="gold" class="theme-btn py-2 px-1.5 rounded-xl text-[11px] font-bold border border-zinc-800 bg-zinc-900 text-zinc-200">Золото</button>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-zinc-950/80 border border-zinc-800">
+                <div>
+                    <div id="style-title" class="text-xs font-bold text-zinc-100">Стиль Telegram</div>
+                    <div id="style-desc" class="text-[11px] text-zinc-400 mt-0.5">Плавная пружина и чистое затухание</div>
+                </div>
+                <button id="btn-toggle-style" type="button"
+                        class="ui-btn shrink-0 px-3 py-2 rounded-xl text-xs font-extrabold bg-sky-500/20 text-sky-300 border border-sky-400/50">
+                    Telegram
+                </button>
+            </div>
+
+            <button id="btn-reset-settings" type="button"
+                    class="ui-btn w-full py-2.5 px-4 rounded-2xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700">
+                Сбросить
+            </button>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            /* =================================================================
+               1. PERSISTED SETTINGS & THEME
+               ================================================================= */
+            const STORAGE_KEY = 'documents_soundboard_33_v1';
+            const DEFAULT_SETTINGS = {
+                fps: 60,
+                lighting: 100,
+                theme: 'blue',
+                liquid: false
+            };
+
+            const THEMES = {
+                blue: { color: '#3b82f6', glow: 'rgba(59, 130, 246, 0.45)' },
+                emerald: { color: '#10b981', glow: 'rgba(16, 185, 129, 0.45)' },
+                purple: { color: '#a855f7', glow: 'rgba(168, 85, 247, 0.45)' },
+                gold: { color: '#f59e0b', glow: 'rgba(245, 158, 11, 0.45)' }
+            };
+
+            function loadSettings() {
+                try {
+                    const raw = window.localStorage ? window.localStorage.getItem(STORAGE_KEY) : null;
+                    if (!raw) return Object.assign({}, DEFAULT_SETTINGS);
+                    const p = JSON.parse(raw);
+                    return {
+                        fps: [30, 60, 120].includes(Number(p.fps)) ? Number(p.fps) : 60,
+                        lighting: Number.isFinite(Number(p.lighting)) ? Math.max(0, Math.min(150, Number(p.lighting))) : 100,
+                        theme: THEMES[p.theme] ? p.theme : 'blue',
+                        liquid: Boolean(p.liquid)
+                    };
+                } catch (e) {
+                    return Object.assign({}, DEFAULT_SETTINGS);
+                }
+            }
+
+            function saveSettings(next) {
+                const clean = {
+                    fps: [30, 60, 120].includes(Number(next.fps)) ? Number(next.fps) : 60,
+                    lighting: Number.isFinite(Number(next.lighting)) ? Math.max(0, Math.min(150, Number(next.lighting))) : 100,
+                    theme: THEMES[next.theme] ? next.theme : 'blue',
+                    liquid: Boolean(next.liquid)
+                };
+                try {
+                    if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+                } catch (e) {}
+                return clean;
+            }
+
+            let state = loadSettings();
+
+            /* =================================================================
+               2. CLEAN IOS-INSPIRED WEB AUDIO ENGINE (CHIMES, MARIMBA, GLASS)
+               ================================================================= */
+            const MAX_ACTIVE_VOICES = 18;
+            const VOICE_POOL_SIZE = 22;
+            const PER_SOUND_COOLDOWN_MS = 45;
+
+            const audioState = {
+                ctx: null,
+                dryGain: null,
+                wetGain: null,
+                voicePool: [],
+                poolCursor: 0,
+                activeVoices: new Set(),
+                lastPlayedAt: Object.create(null)
+            };
+
+            function createVoiceSlot(ctx, dryBus, wetBus) {
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 8800;
+                filter.Q.value = 0.75;
+
+                const env = ctx.createGain();
+                env.gain.value = 0.0001;
+
+                const sendGain = ctx.createGain();
+                sendGain.gain.value = 0.14;
+
+                filter.connect(env);
+                env.connect(dryBus);
+                env.connect(sendGain);
+                sendGain.connect(wetBus);
+
+                return {
+                    ctx: ctx,
+                    filter: filter,
+                    env: env,
+                    sendGain: sendGain,
+                    activeNodes: [],
+                    stopTimer: 0
+                };
+            }
+
+            function releaseSlotImmediate(slot, atTime) {
+                if (!slot) return;
+                if (slot.stopTimer) {
+                    window.clearTimeout(slot.stopTimer);
+                    slot.stopTimer = 0;
+                }
+                const t = typeof atTime === 'number' ? atTime : (slot.ctx ? slot.ctx.currentTime : 0);
+                try {
+                    slot.env.gain.cancelScheduledValues(t);
+                    slot.env.gain.setTargetAtTime(0.0001, t, 0.005);
+                } catch (e) {}
+
+                if (slot.activeNodes.length) {
+                    const nodes = slot.activeNodes.splice(0, slot.activeNodes.length);
+                    for (let i = 0; i < nodes.length; i++) {
+                        try {
+                            if (typeof nodes[i].stop === 'function') nodes[i].stop(t + 0.015);
+                        } catch (e) {}
+                        try {
+                            nodes[i].disconnect();
+                        } catch (e) {}
+                    }
+                }
+                audioState.activeVoices.delete(slot);
+            }
+
+            function acquireVoiceSlot(ctx, startAt, totalDurSec) {
+                if (audioState.activeVoices.size >= MAX_ACTIVE_VOICES) {
+                    const oldest = audioState.activeVoices.values().next().value;
+                    if (oldest) releaseSlotImmediate(oldest, Math.min(startAt, ctx.currentTime));
+                }
+
+                let slot = null;
+                for (let i = 0; i < audioState.voicePool.length; i++) {
+                    const idx = (audioState.poolCursor + i) % audioState.voicePool.length;
+                    const cand = audioState.voicePool[idx];
+                    if (!audioState.activeVoices.has(cand)) {
+                        slot = cand;
+                        audioState.poolCursor = (idx + 1) % audioState.voicePool.length;
+                        break;
+                    }
+                }
+                if (!slot) {
+                    slot = audioState.voicePool[audioState.poolCursor];
+                    audioState.poolCursor = (audioState.poolCursor + 1) % audioState.voicePool.length;
+                    releaseSlotImmediate(slot, Math.min(startAt, ctx.currentTime));
+                }
+
+                audioState.activeVoices.add(slot);
+                slot.stopTimer = window.setTimeout(function () {
+                    slot.stopTimer = 0;
+                    for (let i = 0; i < slot.activeNodes.length; i++) {
+                        try { slot.activeNodes[i].disconnect(); } catch (e) {}
+                    }
+                    slot.activeNodes.length = 0;
+                    audioState.activeVoices.delete(slot);
+                }, Math.max(60, Math.ceil((totalDurSec + 0.35) * 1000)));
+
+                return slot;
+            }
+
+            function ensureAudio() {
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (!AudioCtx) return null;
+
+                    if (!audioState.ctx) {
+                        const ctx = new AudioCtx();
+                        audioState.ctx = ctx;
+
+                        const limiter = ctx.createDynamicsCompressor();
+                        limiter.threshold.value = -14;
+                        limiter.knee.value = 20;
+                        limiter.ratio.value = 3;
+                        limiter.attack.value = 0.003;
+                        limiter.release.value = 0.18;
+
+                        const dryGain = ctx.createGain();
+                        dryGain.gain.value = 0.92;
+
+                        const wetGain = ctx.createGain();
+                        wetGain.gain.value = 0.16;
+
+                        const masterGain = ctx.createGain();
+                        masterGain.gain.value = 0.85;
+
+                        const delayL = ctx.createDelay(1.0);
+                        const delayR = ctx.createDelay(1.0);
+                        delayL.delayTime.value = 0.095;
+                        delayR.delayTime.value = 0.142;
+
+                        const fbL = ctx.createGain();
+                        const fbR = ctx.createGain();
+                        fbL.gain.value = 0.16;
+                        fbR.gain.value = 0.15;
+
+                        const echoFilterL = ctx.createBiquadFilter();
+                        const echoFilterR = ctx.createBiquadFilter();
+                        echoFilterL.frequency.value = 4800;
+                        echoFilterR.frequency.value = 4400;
+
+                        const panL = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+                        const panR = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+                        if (panL) panL.pan.value = -0.6;
+                        if (panR) panR.pan.value = 0.6;
+
+                        dryGain.connect(limiter);
+                        wetGain.connect(delayL);
+                        delayL.connect(echoFilterL);
+                        echoFilterL.connect(fbL);
+                        fbL.connect(delayR);
+                        delayR.connect(echoFilterR);
+                        echoFilterR.connect(fbR);
+                        fbR.connect(delayL);
+
+                        if (panL && panR) {
+                            echoFilterL.connect(panL);
+                            echoFilterR.connect(panR);
+                            panL.connect(limiter);
+                            panR.connect(limiter);
+                        } else {
+                            echoFilterL.connect(limiter);
+                            echoFilterR.connect(limiter);
+                        }
+
+                        limiter.connect(masterGain);
+                        masterGain.connect(ctx.destination);
+
+                        audioState.dryGain = dryGain;
+                        audioState.wetGain = wetGain;
+
+                        for (let i = 0; i < VOICE_POOL_SIZE; i++) {
+                            audioState.voicePool.push(createVoiceSlot(ctx, dryGain, wetGain));
+                        }
+                    }
+
+                    if (audioState.ctx.state === 'suspended') {
+                        audioState.ctx.resume().catch(function () {});
+                    }
+                    return audioState.ctx;
+                } catch (e) {
+                    return null;
+                }
+            }
+
+            function applyFreqSchedule(osc, startAt, anchorSec, opts, ratio) {
+                const f0 = Math.max(40, (opts.freq || 440) * ratio);
+                osc.frequency.setValueAtTime(f0, startAt);
+
+                if (Array.isArray(opts.steps) && opts.steps.length > 0) {
+                    for (let i = 0; i < opts.steps.length; i++) {
+                        const st = opts.steps[i];
+                        const tStep = Math.max(startAt, anchorSec + Math.max(0, (st.ms || 0) / 1000));
+                        osc.frequency.setValueAtTime(Math.max(40, st.freq * ratio), tStep);
+                    }
+                } else if (opts.endFreq) {
+                    const f1 = Math.max(40, opts.endFreq * ratio);
+                    const dur = Math.max(0.025, (opts.durMs || 160) / 1000);
+                    osc.frequency.exponentialRampToValueAtTime(f1, startAt + dur);
+                }
+            }
+
+            function iosToneAt(anchorSec, opts) {
+                const ctx = audioState.ctx;
+                if (!ctx || !audioState.dryGain || !audioState.wetGain) return;
+                try {
+                    const offsetSec = Math.max(0, (opts.atMs || 0) / 1000);
+                    const startAt = Math.max(ctx.currentTime, anchorSec + offsetSec);
+                    const dur = Math.max(0.03, (opts.durMs || 200) / 1000);
+                    const attack = Math.min(0.004, dur * 0.1);
+                    const release = Math.min(0.055, dur * 0.45);
+                    const sustainEnd = Math.max(startAt + attack + 0.002, startAt + dur - release);
+
+                    const slot = acquireVoiceSlot(ctx, startAt, offsetSec + dur);
+                    slot.sendGain.gain.setValueAtTime(
+                        typeof opts.echo === 'number' ? Math.max(0, Math.min(0.38, opts.echo)) : 0.14,
+                        startAt
+                    );
+
+                    const osc = ctx.createOscillator();
+                    osc.type = 'sine';
+                    applyFreqSchedule(osc, startAt, anchorSec, opts, 1);
+                    osc.connect(slot.filter);
+                    slot.activeNodes.push(osc);
+
+                    let oscGlass = null;
+                    const glassMix = typeof opts.glass === 'number' ? opts.glass : 0.18;
+                    if (glassMix > 0) {
+                        oscGlass = ctx.createOscillator();
+                        oscGlass.type = 'sine';
+                        applyFreqSchedule(oscGlass, startAt, anchorSec, opts, 2);
+                        const glassGain = ctx.createGain();
+                        glassGain.gain.setValueAtTime(Math.min(0.28, glassMix), startAt);
+                        glassGain.gain.exponentialRampToValueAtTime(0.001, startAt + Math.max(0.035, dur * 0.68));
+                        oscGlass.connect(glassGain);
+                        glassGain.connect(slot.filter);
+                        slot.activeNodes.push(oscGlass, glassGain);
+                    }
+
+                    let modOsc = null;
+                    if (opts.fmDepth && opts.fmDepth > 0) {
+                        modOsc = ctx.createOscillator();
+                        modOsc.type = 'sine';
+                        const modRatio = opts.fmRatio || 2.5;
+                        const baseMod = Math.max(60, (opts.freq || 440) * modRatio);
+                        modOsc.frequency.setValueAtTime(baseMod, startAt);
+                        if (opts.endFreq) {
+                            modOsc.frequency.exponentialRampToValueAtTime(Math.max(60, opts.endFreq * modRatio), startAt + dur);
+                        }
+                        const modGain = ctx.createGain();
+                        const depth = Math.min(180, opts.fmDepth * 0.55);
+                        modGain.gain.setValueAtTime(depth, startAt);
+                        modGain.gain.exponentialRampToValueAtTime(Math.max(2, depth * 0.06), startAt + Math.min(dur, 0.14));
+                        modOsc.connect(modGain);
+                        modGain.connect(osc.frequency);
+                        slot.activeNodes.push(modOsc, modGain);
+                    }
+
+                    slot.filter.type = 'lowpass';
+                    slot.filter.frequency.cancelScheduledValues(startAt);
+                    slot.filter.frequency.setValueAtTime(Math.max(260, opts.filter || 8200), startAt);
+                    slot.filter.frequency.exponentialRampToValueAtTime(Math.max(220, opts.filterEnd || 3600), startAt + dur);
+                    slot.filter.Q.setValueAtTime(0.8, startAt);
+
+                    const peak = Math.max(0.002, Math.min(0.28, (opts.gain || 0.2) * 0.78));
+                    slot.env.gain.cancelScheduledValues(startAt);
+                    slot.env.gain.setValueAtTime(0.0001, startAt);
+                    slot.env.gain.linearRampToValueAtTime(peak, startAt + attack);
+                    slot.env.gain.setValueAtTime(peak * 0.9, sustainEnd);
+                    slot.env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+
+                    const stopAt = startAt + dur + 0.015;
+                    osc.start(startAt);
+                    osc.stop(stopAt);
+                    if (oscGlass) {
+                        oscGlass.start(startAt);
+                        oscGlass.stop(stopAt);
+                    }
+                    if (modOsc) {
+                        modOsc.start(startAt);
+                        modOsc.stop(stopAt);
+                    }
+                } catch (e) {}
+            }
+
+            /* =================================================================
+               3. 33 SOUND TIMELINES + ONE-SHOT VIRUS PURGE SEQUENCE
+               ================================================================= */
+            const PAD_TIMELINES = {
+                '1': {
+                    name: 'Галочка',
+                    color: '#22c55e',
+                    totalMs: 1000,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 220, freq: 1174.66, glass: 0.22, fmDepth: 120, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 260, durMs: 420, freq: 1760, glass: 0.26, fmDepth: 140, gain: 0.24 });
+                    }
+                },
+                '2': {
+                    name: 'Крестик',
+                    color: '#ef4444',
+                    totalMs: 920,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 20, durMs: 240, freq: 440, endFreq: 220, glass: 0.14, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 240, durMs: 260, freq: 329.63, endFreq: 164.81, glass: 0.12, gain: 0.21 });
+                    }
+                },
+                '+': {
+                    name: 'Плюсик',
+                    color: '#3b82f6',
+                    totalMs: 900,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 220, freq: 783.99, endFreq: 1046.5, glass: 0.22, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 220, durMs: 320, freq: 1567.98, glass: 0.24, fmDepth: 120, gain: 0.22 });
+                    }
+                },
+                '-': {
+                    name: 'Минусик',
+                    color: '#f97316',
+                    totalMs: 900,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 240, freq: 987.77, endFreq: 659.25, glass: 0.16, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 240, durMs: 300, freq: 523.25, glass: 0.15, gain: 0.2 });
+                    }
+                },
+                '5': {
+                    name: 'Деньги',
+                    color: '#eab308',
+                    totalMs: 1050,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 160, freq: 1318.51, glass: 0.26, fmDepth: 150, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 140, durMs: 440, freq: 1975.53, glass: 0.28, fmDepth: 170, gain: 0.24 });
+                    }
+                },
+                '!': {
+                    name: 'Внимание: вирус',
+                    color: '#ef4444',
+                    totalMs: 1500,
+                    cues: function (t0) {
+                        const pulses = [0, 360, 720];
+                        for (let i = 0; i < pulses.length; i++) {
+                            iosToneAt(t0, { atMs: pulses[i], durMs: 220, freq: 783.99, endFreq: 523.25, glass: 0.2, fmDepth: 130, gain: 0.24 });
+                        }
+                    }
+                },
+                '7': {
+                    name: 'Успех',
+                    color: '#10b981',
+                    totalMs: 1050,
+                    cues: function (t0) {
+                        const notes = [
+                            { ms: 0, f: 587.33 },
+                            { ms: 110, f: 783.99 },
+                            { ms: 220, f: 987.77 },
+                            { ms: 330, f: 1567.98 }
+                        ];
+                        for (let i = 0; i < notes.length; i++) {
+                            iosToneAt(t0, { atMs: notes[i].ms, durMs: i === 3 ? 420 : 150, freq: notes[i].f, glass: 0.24, fmDepth: 115, gain: 0.22 });
+                        }
+                    }
+                },
+                '8': {
+                    name: 'Ошибка',
+                    color: '#f43f5e',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 30, durMs: 220, freq: 349.23, endFreq: 220, glass: 0.14, gain: 0.23 });
+                        iosToneAt(t0, { atMs: 270, durMs: 260, freq: 293.66, endFreq: 174.61, glass: 0.14, gain: 0.23 });
+                    }
+                },
+                '9': {
+                    name: 'Открыто',
+                    color: '#a855f7',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 40, durMs: 160, freq: 880, glass: 0.22, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 180, durMs: 360, freq: 1318.51, glass: 0.25, fmDepth: 125, gain: 0.23 });
+                    }
+                },
+                '0': {
+                    name: 'Замок',
+                    color: '#06b6d4',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 40, durMs: 160, freq: 987.77, glass: 0.2, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 200, durMs: 320, freq: 587.33, glass: 0.16, gain: 0.22 });
+                    }
+                },
+                'q': {
+                    name: 'Буст',
+                    color: '#fb923c',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, {
+                            atMs: 0,
+                            durMs: 480,
+                            freq: 440,
+                            steps: [
+                                { ms: 0, freq: 440 },
+                                { ms: 90, freq: 587.33 },
+                                { ms: 180, freq: 783.99 },
+                                { ms: 270, freq: 1174.66 }
+                            ],
+                            glass: 0.24,
+                            gain: 0.22
+                        });
+                    }
+                },
+                'w': {
+                    name: 'Импульс',
+                    color: '#38bdf8',
+                    totalMs: 860,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 280, freq: 1567.98, endFreq: 523.25, glass: 0.25, fmDepth: 130, gain: 0.22 });
+                    }
+                },
+                'e': {
+                    name: 'Вайб',
+                    color: '#c084fc',
+                    totalMs: 1100,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 30, durMs: 650, freq: 392, glass: 0.2, gain: 0.19 });
+                        iosToneAt(t0, { atMs: 120, durMs: 580, freq: 659.25, glass: 0.22, gain: 0.18 });
+                        iosToneAt(t0, { atMs: 210, durMs: 520, freq: 987.77, glass: 0.22, gain: 0.17 });
+                    }
+                },
+                'r': {
+                    name: 'Комбо',
+                    color: '#facc15',
+                    totalMs: 1020,
+                    cues: function (t0) {
+                        const seq = [
+                            { ms: 0, f: 659.25 },
+                            { ms: 90, f: 880 },
+                            { ms: 180, f: 1174.66 },
+                            { ms: 270, f: 1567.98 }
+                        ];
+                        for (let i = 0; i < seq.length; i++) {
+                            iosToneAt(t0, { atMs: seq[i].ms, durMs: 220, freq: seq[i].f, glass: 0.24, fmDepth: 115, gain: 0.22 });
+                        }
+                    }
+                },
+                't': {
+                    name: 'Скан',
+                    color: '#2dd4bf',
+                    totalMs: 6500,
+                    cues: function (t0) {
+                        for (let s1 = 0; s1 < 3; s1++) {
+                            iosToneAt(t0, { atMs: s1 * 420 + 20, durMs: 240, freq: 587.33 + s1 * 110, endFreq: 880 + s1 * 120, glass: 0.2, gain: 0.18 });
+                        }
+                        for (let s2 = 0; s2 < 3; s2++) {
+                            iosToneAt(t0, { atMs: 1420 + s2 * 420, durMs: 180, freq: 987.77 + s2 * 120, glass: 0.22, gain: 0.18 });
+                        }
+                        for (let s3 = 0; s3 < 2; s3++) {
+                            iosToneAt(t0, { atMs: 2820 + s3 * 520, durMs: 220, freq: 1174.66 + s3 * 180, endFreq: 1567.98, glass: 0.24, gain: 0.19 });
+                        }
+                        iosToneAt(t0, { atMs: 4100, durMs: 220, freq: 1046.5, glass: 0.2, gain: 0.17 });
+                    }
+                },
+                'y': {
+                    name: 'Бум',
+                    color: '#f43f5e',
+                    totalMs: 1000,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 420, freq: 261.63, endFreq: 98, glass: 0.16, gain: 0.26 });
+                        iosToneAt(t0, { atMs: 20, durMs: 260, freq: 783.99, endFreq: 392, glass: 0.18, gain: 0.17 });
+                    }
+                },
+                'z': {
+                    name: 'Прыжок',
+                    color: '#4ade80',
+                    totalMs: 850,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 260, freq: 440, endFreq: 1174.66, glass: 0.22, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 260, durMs: 200, freq: 1567.98, glass: 0.24, gain: 0.21 });
+                    }
+                },
+                'x': {
+                    name: 'Лазер',
+                    color: '#f87171',
+                    totalMs: 800,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 240, freq: 1760, endFreq: 440, glass: 0.24, fmDepth: 120, gain: 0.21 });
+                    }
+                },
+                'c': {
+                    name: 'Монета+',
+                    color: '#fbbf24',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 160, freq: 1318.51, glass: 0.26, fmDepth: 140, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 150, durMs: 360, freq: 1975.53, glass: 0.28, fmDepth: 160, gain: 0.24 });
+                    }
+                },
+                'v': {
+                    name: 'Глитч',
+                    color: '#e879f9',
+                    totalMs: 900,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 110, freq: 659.25, endFreq: 1318.51, glass: 0.24, gain: 0.2 });
+                        iosToneAt(t0, { atMs: 120, durMs: 110, freq: 1567.98, endFreq: 587.33, glass: 0.24, gain: 0.2 });
+                        iosToneAt(t0, { atMs: 240, durMs: 240, freq: 1046.5, endFreq: 1760, glass: 0.25, gain: 0.21 });
+                    }
+                },
+                'b': {
+                    name: 'Щит',
+                    color: '#60a5fa',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 360, freq: 392, glass: 0.22, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 70, durMs: 340, freq: 783.99, glass: 0.24, gain: 0.2 });
+                    }
+                },
+                'n': {
+                    name: 'Варп',
+                    color: '#818cf8',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 460, freq: 440, endFreq: 1567.98, glass: 0.24, gain: 0.22 });
+                    }
+                },
+                'm': {
+                    name: 'Победа',
+                    color: '#fde047',
+                    totalMs: 1150,
+                    cues: function (t0) {
+                        const notes = [
+                            { ms: 0, f: 659.25 },
+                            { ms: 120, f: 880 },
+                            { ms: 240, f: 1046.5 },
+                            { ms: 360, f: 1567.98 }
+                        ];
+                        for (let i = 0; i < notes.length; i++) {
+                            iosToneAt(t0, { atMs: notes[i].ms, durMs: i === 3 ? 450 : 160, freq: notes[i].f, glass: 0.26, fmDepth: 125, gain: 0.23 });
+                        }
+                    }
+                },
+                '/': {
+                    name: 'Связь',
+                    color: '#38bdf8',
+                    totalMs: 1300,
+                    cues: function (t0) {
+                        const waves = [
+                            { ms: 0, dur: 180, f: 987.77, e: 1318.51 },
+                            { ms: 260, dur: 190, f: 1174.66, e: 1567.98 },
+                            { ms: 520, dur: 220, f: 1318.51, e: 1975.53 }
+                        ];
+                        for (let i = 0; i < waves.length; i++) {
+                            iosToneAt(t0, { atMs: waves[i].ms, durMs: waves[i].dur, freq: waves[i].f, endFreq: waves[i].e, glass: 0.25, fmDepth: 110, gain: 0.22 });
+                        }
+                        iosToneAt(t0, { atMs: 800, durMs: 340, freq: 1567.98, glass: 0.26, gain: 0.21 });
+                    }
+                },
+                'f': {
+                    name: 'Запечатано',
+                    color: '#d97706',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 80, durMs: 220, freq: 659.25, endFreq: 392, glass: 0.18, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 240, durMs: 280, freq: 523.25, glass: 0.2, gain: 0.2 });
+                    }
+                },
+                'g': {
+                    name: 'Обновленно',
+                    color: '#38bdf8',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 320, freq: 587.33, endFreq: 1174.66, glass: 0.22, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 340, durMs: 300, freq: 1567.98, glass: 0.25, gain: 0.22 });
+                    }
+                },
+                'h': {
+                    name: 'Загрузка прошла успешно',
+                    color: '#22c55e',
+                    totalMs: 5600,
+                    cues: function (t0) {
+                        const fastNotes = [
+                            { ms: 0, f: 523.25 },
+                            { ms: 100, f: 587.33 },
+                            { ms: 200, f: 659.25 },
+                            { ms: 300, f: 783.99 },
+                            { ms: 410, f: 880 },
+                            { ms: 530, f: 1046.5 }
+                        ];
+                        for (let i = 0; i < fastNotes.length; i++) {
+                            iosToneAt(t0, { atMs: fastNotes[i].ms, durMs: 120, freq: fastNotes[i].f, glass: 0.2, gain: 0.19 });
+                        }
+
+                        const slowTicks = [760, 1180, 1620, 2080];
+                        for (let s = 0; s < slowTicks.length; s++) {
+                            iosToneAt(t0, { atMs: slowTicks[s], durMs: 100, freq: 1046.5 + s * 35, glass: 0.16, gain: 0.14 });
+                        }
+
+                        iosToneAt(t0, { atMs: 3450, durMs: 90, freq: 880, glass: 0.14, gain: 0.09 });
+
+                        const doneChime = [
+                            { ms: 4520, dur: 140, f: 659.25 },
+                            { ms: 4630, dur: 140, f: 880 },
+                            { ms: 4740, dur: 150, f: 1046.5 },
+                            { ms: 4860, dur: 520, f: 1567.98 }
+                        ];
+                        for (let d = 0; d < doneChime.length; d++) {
+                            iosToneAt(t0, { atMs: doneChime[d].ms, durMs: doneChime[d].dur, freq: doneChime[d].f, glass: 0.26, fmDepth: 120, gain: 0.24 });
+                        }
+                    }
+                },
+                'j': {
+                    name: 'Доход поднялся',
+                    color: '#10b981',
+                    totalMs: 1050,
+                    cues: function (t0) {
+                        const notes = [
+                            { ms: 0, f: 523.25 },
+                            { ms: 115, f: 659.25 },
+                            { ms: 230, f: 880 },
+                            { ms: 345, f: 1318.51 }
+                        ];
+                        for (let i = 0; i < notes.length; i++) {
+                            iosToneAt(t0, { atMs: notes[i].ms, durMs: i === 3 ? 420 : 140, freq: notes[i].f, glass: 0.24, gain: 0.23 });
+                        }
+                    }
+                },
+                'k': {
+                    name: 'Доход опустился',
+                    color: '#f97316',
+                    totalMs: 1050,
+                    cues: function (t0) {
+                        const notes = [
+                            { ms: 0, f: 659.25 },
+                            { ms: 130, f: 523.25 },
+                            { ms: 260, f: 392 },
+                            { ms: 390, f: 293.66 }
+                        ];
+                        for (let i = 0; i < notes.length; i++) {
+                            iosToneAt(t0, { atMs: notes[i].ms, durMs: i === 3 ? 420 : 150, freq: notes[i].f, glass: 0.18, gain: 0.22 });
+                        }
+                    }
+                },
+                'l': {
+                    name: 'Уведомление',
+                    color: '#60a5fa',
+                    totalMs: 920,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 200, freq: 1046.5, glass: 0.24, fmDepth: 110, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 150, durMs: 360, freq: 1567.98, glass: 0.26, fmDepth: 120, gain: 0.23 });
+                    }
+                },
+                'u': {
+                    name: 'Подписано',
+                    color: '#a78bfa',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 80, durMs: 220, freq: 987.77, glass: 0.22, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 260, durMs: 340, freq: 1479.98, glass: 0.25, gain: 0.22 });
+                    }
+                },
+                'i': {
+                    name: 'Отчёт готов',
+                    color: '#34d399',
+                    totalMs: 980,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 140, freq: 698.46, glass: 0.22, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 120, durMs: 140, freq: 987.77, glass: 0.24, gain: 0.22 });
+                        iosToneAt(t0, { atMs: 240, durMs: 360, freq: 1396.91, glass: 0.26, gain: 0.22 });
+                    }
+                },
+                'p': {
+                    name: 'Готово',
+                    color: '#2dd4bf',
+                    totalMs: 960,
+                    cues: function (t0) {
+                        iosToneAt(t0, { atMs: 0, durMs: 180, freq: 880, glass: 0.24, gain: 0.21 });
+                        iosToneAt(t0, { atMs: 160, durMs: 380, freq: 1318.51, glass: 0.26, fmDepth: 120, gain: 0.23 });
+                    }
+                }
+            };
+
+            const VIRUS_PURGE_TIMELINE = {
+                name: 'Вирус успешно удален',
+                color: '#22c55e',
+                totalMs: 2100,
+                cues: function (t0) {
+                    iosToneAt(t0, { atMs: 0, durMs: 280, freq: 523.25, endFreq: 1046.5, glass: 0.22, gain: 0.21 });
+                    iosToneAt(t0, { atMs: 340, durMs: 150, freq: 880, glass: 0.24, gain: 0.22 });
+                    iosToneAt(t0, { atMs: 470, durMs: 150, freq: 1174.66, glass: 0.25, gain: 0.23 });
+                    iosToneAt(t0, { atMs: 600, durMs: 520, freq: 1760, glass: 0.28, fmDepth: 130, gain: 0.24 });
+                }
+            };
+
+            let virusDetected = false;
+
+            function playSoundById(id, t0PerfMs, overrideSpec) {
+                const code = String(id).toLowerCase();
+                const spec = overrideSpec || PAD_TIMELINES[code];
+                if (!spec) return;
+
+                const nowPerf = typeof t0PerfMs === 'number' ? t0PerfMs : performance.now();
+                if (!overrideSpec && (nowPerf - (audioState.lastPlayedAt[code] || 0) < PER_SOUND_COOLDOWN_MS)) return;
+                audioState.lastPlayedAt[code] = nowPerf;
+
+                const ctx = ensureAudio();
+                if (!ctx) return;
+
+                const driftSec = Math.max(0, (performance.now() - nowPerf) / 1000);
+                spec.cues(ctx.currentTime - driftSec);
+            }
+
+            /* =================================================================
+               4. PLAYBACK LOCK, PROGRESS BARS & LIGHTWEIGHT CANVAS RENDERER
+               ================================================================= */
+            const padsGridEl = document.getElementById('pads-grid');
+            const fxStage = document.getElementById('fx-stage');
+            const fxCanvas = document.getElementById('fx-canvas');
+            const fxCtx = fxCanvas.getContext('2d');
+            const fxLabel = document.getElementById('fx-label');
+
+            const soundButtonsByCode = new Map();
+            const loaderFillsByCode = new Map();
+            const loaderActiveByCode = new Map();
+            const buttonPressTimers = new WeakMap();
+
+            const rawButtons = Array.prototype.slice.call(document.querySelectorAll('.sound-btn'));
+            for (let i = 0; i < rawButtons.length; i++) {
+                const btn = rawButtons[i];
+                const sid = String(btn.getAttribute('data-sound') || '').toLowerCase();
+                if (!sid) continue;
+                soundButtonsByCode.set(sid, btn);
+                const fill = btn.querySelector('.btn-loader-fill');
+                if (fill) {
+                    loaderFillsByCode.set(sid, fill);
+                }
+            }
+
+            let isPlaying = false;
+            let activePad = null;
+            let activeEffect = null;
+            let scannerWaiting = false;
+            let hideStageTimer = 0;
+            let lastBarCommitMs = 0;
+            let lastLabelText = '';
+            let lastLabelColor = '';
+
+            function setPlaybackLock(locked, activeCode) {
+                if (padsGridEl) {
+                    padsGridEl.classList.toggle('is-playback-locked', Boolean(locked));
+                }
+                soundButtonsByCode.forEach(function (btn, code) {
+                    const isCurrent = Boolean(locked && activeCode && code === activeCode);
+                    btn.classList.toggle('is-playing-pad', isCurrent);
+                    btn.setAttribute('aria-disabled', locked && !isCurrent ? 'true' : 'false');
+                });
+            }
+
+            function startButtonLoader(code, durationMs, t0PerfMs) {
+                const fill = loaderFillsByCode.get(code);
+                if (!fill) return;
+                const dur = Math.max(100, Number(durationMs) || 800);
+                loaderActiveByCode.set(code, {
+                    el: fill,
+                    startTime: typeof t0PerfMs === 'number' ? t0PerfMs : performance.now(),
+                    duration: dur,
+                    lastScale: -1
+                });
+                fill.style.transform = 'scaleX(0)';
+                scheduleRenderLoop();
+            }
+
+            function clearButtonLoader(code) {
+                loaderActiveByCode.delete(code);
+                const fill = loaderFillsByCode.get(code);
+                if (fill) fill.style.transform = 'scaleX(0)';
+            }
+
+            function clearAllPressedClasses() {
+                soundButtonsByCode.forEach(function (btn) {
+                    const prev = buttonPressTimers.get(btn);
+                    if (prev) {
+                        window.clearTimeout(prev);
+                        buttonPressTimers.delete(btn);
+                    }
+                    btn.classList.remove('is-pressed');
+                });
+            }
+
+            function setFxLabel(text, color) {
+                if (text !== lastLabelText) {
+                    lastLabelText = text;
+                    fxLabel.textContent = text;
+                }
+                const nextColor = color || '#e4e4e7';
+                if (nextColor !== lastLabelColor) {
+                    lastLabelColor = nextColor;
+                    fxLabel.style.color = nextColor;
+                }
+            }
+
+            const stageMetrics = { width: 320, height: 240, dpr: 1 };
+            const scratchMotion = { sx: 1, sy: 1, rot: 0 };
+
+            function resizeFxCanvas() {
+                const rect = fxStage.getBoundingClientRect();
+                const w = Math.max(240, Math.floor(rect.width || window.innerWidth || 320));
+                const h = Math.max(200, Math.floor(rect.height || window.innerHeight || 240));
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+                stageMetrics.width = w;
+                stageMetrics.height = h;
+                stageMetrics.dpr = dpr;
+
+                fxCanvas.width = Math.floor(w * dpr);
+                fxCanvas.height = Math.floor(h * dpr);
+                if (fxCtx) {
+                    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                }
+            }
+
+            function resetPlaybackState() {
+                if (hideStageTimer) {
+                    window.clearTimeout(hideStageTimer);
+                    hideStageTimer = 0;
+                }
+                const finishedCode = activePad || (activeEffect ? activeEffect.code : null);
+                activeEffect = null;
+                activePad = null;
+                isPlaying = false;
+                scannerWaiting = false;
+
+                if (finishedCode) {
+                    clearButtonLoader(finishedCode);
+                }
+                loaderActiveByCode.forEach(function (_item, code) {
+                    clearButtonLoader(code);
+                });
+
+                setPlaybackLock(false, null);
+                fxStage.classList.remove('is-awaiting-confirm');
+                fxStage.classList.remove('is-active');
+                setFxLabel('Готово', '');
+                clearAllPressedClasses();
+
+                hideStageTimer = window.setTimeout(function () {
+                    hideStageTimer = 0;
+                    if (!isPlaying && fxCtx) {
+                        fxCtx.clearRect(0, 0, stageMetrics.width, stageMetrics.height);
+                    }
+                }, 320);
+            }
+
+            function finishPlayback() {
+                resetPlaybackState();
+            }
+
+            function getScannerStageInfo(eff, elapsedMs) {
+                const scanEnd = 1400;
+                const verifyEnd = 2800;
+                const finalEnd = 4100;
+
+                if (eff.confirmedAtMs !== null && eff.confirmedAtMs !== undefined) {
+                    const sinceConfirm = Math.max(0, elapsedMs - eff.confirmedAtMs);
+                    const doneDur = 1150;
+                    return {
+                        stage: 'complete',
+                        title: 'Complete',
+                        subLabel: 'Запрос подтверждён',
+                        barProgress: 1,
+                        confirmElapsed: sinceConfirm,
+                        finished: sinceConfirm >= doneDur
+                    };
+                }
+
+                if (elapsedMs < scanEnd) {
+                    const localP = elapsedMs / scanEnd;
+                    return {
+                        stage: 'scan',
+                        title: 'Сканирование',
+                        subLabel: 'Этап 1/4 • Сканирование',
+                        barProgress: localP * 0.28
+                    };
+                }
+
+                if (elapsedMs < verifyEnd) {
+                    const localP = (elapsedMs - scanEnd) / (verifyEnd - scanEnd);
+                    return {
+                        stage: 'verify',
+                        title: 'Проверка',
+                        subLabel: 'Этап 2/4 • Проверка',
+                        barProgress: 0.28 + localP * 0.28
+                    };
+                }
+
+                if (elapsedMs < finalEnd) {
+                    const localP = (elapsedMs - verifyEnd) / (finalEnd - verifyEnd);
+                    return {
+                        stage: 'final',
+                        title: 'Итоговая проверка',
+                        subLabel: 'Этап 3/4 • Итоговая проверка',
+                        barProgress: 0.56 + localP * 0.24
+                    };
+                }
+
+                const waitPulse = 0.8 + 0.12 * Math.sin((elapsedMs - finalEnd) * 0.006);
+                return {
+                    stage: 'waiting',
+                    title: 'Ожидание запроса',
+                    subLabel: 'Этап 4/4 • Нажмите для подтверждения',
+                    barProgress: waitPulse
+                };
+            }
+
+            function confirmScannerRequest() {
+                if (!isPlaying || activePad !== 't' || !activeEffect || activeEffect.virusPurge) return false;
+                const now = performance.now();
+                const elapsed = now - activeEffect.startTime;
+                const info = getScannerStageInfo(activeEffect, elapsed);
+                if (info.stage !== 'waiting') return false;
+
+                activeEffect.confirmedAtMs = elapsed;
+                scannerWaiting = false;
+                fxStage.classList.remove('is-awaiting-confirm');
+
+                const ctx = ensureAudio();
+                if (ctx) {
+                    const t0 = ctx.currentTime;
+                    iosToneAt(t0, { atMs: 0, durMs: 140, freq: 1046.5, glass: 0.24, fmDepth: 110, gain: 0.22 });
+                    iosToneAt(t0, { atMs: 110, durMs: 140, freq: 1318.51, glass: 0.24, fmDepth: 120, gain: 0.23 });
+                    iosToneAt(t0, { atMs: 220, durMs: 460, freq: 1760, glass: 0.28, fmDepth: 140, gain: 0.25 });
+                }
+
+                setFxLabel('COMPLETE • ГАЛОЧКА ПОДТВЕРЖДЕНА', '#22c55e');
+                drawEffectFrame(now);
+                return true;
+            }
+
+            fxStage.addEventListener('pointerdown', function (ev) {
+                if (isPlaying && scannerWaiting && activePad === 't' && activeEffect && !activeEffect.virusPurge) {
+                    ev.stopPropagation();
+                    confirmScannerRequest();
+                }
+            });
+
+            function updateButtonLoaders(now, force) {
+                if (loaderActiveByCode.size === 0) return;
+                if (!force && (now - lastBarCommitMs < 45)) return;
+                lastBarCommitMs = now;
+
+                loaderActiveByCode.forEach(function (item, code) {
+                    const elapsed = now - item.startTime;
+                    if (code === 't' && activeEffect && activeEffect.code === 't' && !activeEffect.virusPurge) {
+                        const tPhase = getScannerStageInfo(activeEffect, elapsed);
+                        if (tPhase.stage === 'complete' && tPhase.finished) {
+                            clearButtonLoader(code);
+                            return;
+                        }
+                        const prog = Math.max(0.05, Math.min(1, tPhase.barProgress));
+                        const snapped = Math.round(prog * 50) / 50;
+                        if (force || Math.abs(snapped - item.lastScale) >= 0.015) {
+                            item.lastScale = snapped;
+                            item.el.style.transform = 'scaleX(' + snapped.toFixed(3) + ')';
+                        }
+                        return;
+                    }
+
+                    if (elapsed >= item.duration) {
+                        clearButtonLoader(code);
+                        return;
+                    }
+                    const prog = Math.max(0, Math.min(1, elapsed / item.duration));
+                    const snapped = Math.round(prog * 50) / 50;
+                    if (force || Math.abs(snapped - item.lastScale) >= 0.015) {
+                        item.lastScale = snapped;
+                        item.el.style.transform = 'scaleX(' + snapped.toFixed(3) + ')';
+                    }
+                });
+            }
+
+            function msWindow(elapsed, startMs, endMs) {
+                if (elapsed <= startMs) return 0;
+                if (elapsed >= endMs) return 1;
+                return (elapsed - startMs) / Math.max(1, endMs - startMs);
+            }
+
+            function writeMotionScale(p, isLiquid, out) {
+                const clamped = Math.max(0, Math.min(1, p));
+                if (isLiquid) {
+                    const env = Math.sin(clamped * Math.PI);
+                    const wave = Math.sin(clamped * Math.PI * 3) * 0.18 * env;
+                    out.sx = 1 + wave;
+                    out.sy = 1 - wave * 0.8;
+                    out.rot = 0;
+                } else {
+                    const spring = Math.sin(Math.min(1, clamped * 1.4) * Math.PI) * 0.1 * (1 - clamped);
+                    out.sx = 1 + spring;
+                    out.sy = 1 + spring;
+                    out.rot = 0;
+                }
+                return out;
+            }
+
+            function drawCheckmarkPath(ctx, size, progress) {
+                if (progress <= 0) return;
+                const p = Math.min(1, progress);
+                const x1 = -size * 0.42;
+                const y1 = size * 0.04;
+                const x2 = -size * 0.08;
+                const y2 = size * 0.38;
+                const x3 = size * 0.48;
+                const y3 = -size * 0.36;
+
+                ctx.beginPath();
+                if (p < 0.46) {
+                    const k = p / 0.46;
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x1 + (x2 - x1) * k, y1 + (y2 - y1) * k);
+                } else {
+                    const k = (p - 0.46) / 0.54;
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x2, y2);
+                    ctx.lineTo(x2 + (x3 - x2) * k, y2 + (y3 - y2) * k);
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            /* Draws a four-point star logo emblem on canvas */
+            function drawStarLogo(ctx, cx, cy, outerR, innerR, fillStyle) {
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.fillStyle = fillStyle || '#ffffff';
+                ctx.beginPath();
+                for (let i = 0; i < 8; i++) {
+                    const rad = i % 2 === 0 ? outerR : innerR;
+                    const ang = -Math.PI / 2 + (i * Math.PI) / 4;
+                    const px = Math.cos(ang) * rad;
+                    const py = Math.sin(ang) * rad;
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            /* Draws a vector shield silhouette with the four-point star emblem */
+            function drawShieldLogoCanvas(ctx, size, accentColor, spinAngle) {
+                ctx.save();
+                ctx.rotate(spinAngle || 0);
+                ctx.beginPath();
+                ctx.moveTo(0, -size * 0.92);
+                ctx.lineTo(size * 0.78, -size * 0.56);
+                ctx.lineTo(size * 0.78, size * 0.08);
+                ctx.bezierCurveTo(size * 0.78, size * 0.62, size * 0.42, size * 0.94, 0, size * 1.08);
+                ctx.bezierCurveTo(-size * 0.42, size * 0.94, -size * 0.78, size * 0.62, -size * 0.78, size * 0.08);
+                ctx.lineTo(-size * 0.78, -size * 0.56);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(37, 99, 235, 0.24)';
+                ctx.fill();
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = accentColor || '#60a5fa';
+                ctx.stroke();
+
+                drawStarLogo(ctx, 0, size * 0.06, size * 0.36, size * 0.12, '#eff6ff');
+                ctx.restore();
+            }
+
+            /* Draws a vector coin with rim detail and the four-point star emblem */
+            function drawCoinLogoCanvas(ctx, radius, accentColor, spinScaleX) {
+                ctx.save();
+                ctx.scale(spinScaleX, 1);
+                ctx.beginPath();
+                ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(245, 158, 11, 0.24)';
+                ctx.fill();
+                ctx.lineWidth = 5.5;
+                ctx.strokeStyle = accentColor || '#fbbf24';
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(0, 0, radius * 0.76, 0, Math.PI * 2);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
+                ctx.stroke();
+
+                drawStarLogo(ctx, 0, 0, radius * 0.44, radius * 0.14, '#fffbeb');
+                ctx.restore();
+            }
+
+            /* Download progress curve: fast start (~82%), gradual slowdown, 2s hold near 97%, then 100% */
+            function computeDownloadProgress(elapsedMs) {
+                if (elapsedMs <= 0) return 0;
+                if (elapsedMs < 650) {
+                    const u = elapsedMs / 650;
+                    return (1 - Math.pow(1 - u, 2.2)) * 82;
+                }
+                if (elapsedMs < 2350) {
+                    const u = (elapsedMs - 650) / 1700;
+                    return 82 + (1 - Math.pow(1 - u, 2.8)) * 15;
+                }
+                if (elapsedMs < 4350) {
+                    return 97;
+                }
+                if (elapsedMs < 4750) {
+                    const u = (elapsedMs - 4350) / 400;
+                    return 97 + (1 - Math.pow(1 - u, 2.2)) * 3;
+                }
+                return 100;
+            }
+
+            function drawEffectFrame(now) {
+                if (!fxCtx) return;
+                const w = stageMetrics.width;
+                const h = stageMetrics.height;
+                fxCtx.clearRect(0, 0, w, h);
+
+                if (!activeEffect || !isPlaying) return;
+
+                const elapsed = Math.max(0, now - activeEffect.startTime);
+                const totalMs = activeEffect.duration;
+                const isScanner = activeEffect.code === 't' && !activeEffect.virusPurge;
+                const isVirusPurge = activeEffect.code === 't' && Boolean(activeEffect.virusPurge);
+
+                let scannerInfo = null;
+                if (isScanner) {
+                    scannerInfo = getScannerStageInfo(activeEffect, elapsed);
+                    if (scannerInfo.finished) {
+                        finishPlayback();
+                        return;
+                    }
+                    scannerWaiting = scannerInfo.stage === 'waiting';
+                    if (scannerWaiting) {
+                        fxStage.classList.add('is-awaiting-confirm');
+                    } else {
+                        fxStage.classList.remove('is-awaiting-confirm');
+                    }
+                } else if (elapsed >= totalMs) {
+                    finishPlayback();
+                    return;
+                }
+
+                const p = isScanner
+                    ? Math.max(0, Math.min(1, scannerInfo.barProgress))
+                    : Math.max(0, Math.min(1, elapsed / totalMs));
+
+                const fadeIn = msWindow(elapsed, 0, Math.min(110, totalMs * 0.12));
+                const fadeOut = isScanner
+                    ? (scannerInfo.stage === 'complete' ? (1 - msWindow(scannerInfo.confirmElapsed, 850, 1150)) : 1)
+                    : (1 - msWindow(elapsed, totalMs - Math.min(240, totalMs * 0.2), totalMs));
+                const alpha = Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
+                const motion = writeMotionScale(p, activeEffect.liquid, scratchMotion);
+                const cx = w * 0.5;
+                const cy = h * 0.5;
+                const r = Math.min(w, h) * 0.23;
+                const col = activeEffect.color;
+                const code = activeEffect.code;
+
+                if (isVirusPurge) {
+                    setFxLabel('ВИРУС УСПЕШНО УДАЛЕН • ' + Math.round(elapsed) + 'MS', '#22c55e');
+                } else if (code === '!') {
+                    setFxLabel('ВНИМАНИЕ: ОБНАРУЖЕН ВИРУС • ' + Math.round(elapsed) + 'MS', '#ef4444');
+                } else if (code === 't' && scannerInfo) {
+                    if (scannerInfo.stage === 'complete') {
+                        setFxLabel('COMPLETE • ГАЛОЧКА ПОДТВЕРЖДЕНА', '#22c55e');
+                    } else if (scannerInfo.stage === 'waiting') {
+                        setFxLabel('ОЖИДАНИЕ ЗАПРОСА • НАЖМИТЕ ДЛЯ ГАЛОЧКИ', '#fbbf24');
+                    } else {
+                        setFxLabel(scannerInfo.title.toUpperCase() + ' • ' + Math.round(elapsed) + 'MS', col);
+                    }
+                } else if (code !== 'h' && code !== '/') {
+                    setFxLabel(activeEffect.name.toUpperCase() + ' • ' + Math.round(elapsed) + 'MS', col);
+                }
+
+                fxCtx.save();
+                fxCtx.globalAlpha = alpha;
+                fxCtx.translate(cx, cy);
+                fxCtx.rotate(motion.rot);
+                fxCtx.scale(motion.sx, motion.sy);
+                fxCtx.lineCap = 'round';
+                fxCtx.lineJoin = 'round';
+                fxCtx.strokeStyle = col;
+                fxCtx.fillStyle = col;
+
+                /* Special, clean Virus Alert ('!') animation */
+                if (code === '!') {
+                    const alertRed = '#ef4444';
+                    const pulseWave = ((elapsed % 750) / 750);
+                    const coreBreath = 1 + Math.sin(elapsed * 0.015) * 0.06;
+
+                    fxCtx.save();
+                    fxCtx.translate(0, -r * 0.14);
+                    fxCtx.strokeStyle = alertRed;
+                    fxCtx.fillStyle = alertRed;
+
+                    /* Single clean pulsing outer ring */
+                    fxCtx.save();
+                    fxCtx.globalAlpha = alpha * (1 - pulseWave) * 0.65;
+                    fxCtx.lineWidth = 3.5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * (0.82 + pulseWave * 0.55), 0, Math.PI * 2);
+                    fxCtx.stroke();
+                    fxCtx.restore();
+
+                    /* Crisp main circle & exclamation mark */
+                    fxCtx.save();
+                    fxCtx.scale(coreBreath, coreBreath);
+                    fxCtx.lineWidth = 5.5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+                    fxCtx.stroke();
+
+                    fxCtx.lineWidth = 7;
+                    fxCtx.beginPath();
+                    fxCtx.moveTo(0, -r * 0.42);
+                    fxCtx.lineTo(0, r * 0.14);
+                    fxCtx.stroke();
+
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, r * 0.38, r * 0.075, 0, Math.PI * 2);
+                    fxCtx.fill();
+                    fxCtx.restore();
+
+                    /* Clean alert text */
+                    fxCtx.fillStyle = '#fca5a5';
+                    fxCtx.font = '800 ' + Math.max(14, Math.round(r * 0.27)) + 'px Inter, sans-serif';
+                    fxCtx.textAlign = 'center';
+                    fxCtx.textBaseline = 'top';
+                    fxCtx.fillText('Внимание: обнаружен вирус', 0, r * 0.96);
+                    fxCtx.restore();
+                } else if (isVirusPurge) {
+                    const purgeGreen = '#22c55e';
+                    const checkP = msWindow(elapsed, 320, 760);
+                    const pop = 0.82 + (1 - Math.pow(1 - Math.min(1, elapsed / 260), 3)) * 0.18;
+
+                    fxCtx.save();
+                    fxCtx.translate(0, -r * 0.14);
+                    fxCtx.scale(pop, pop);
+                    fxCtx.strokeStyle = purgeGreen;
+                    fxCtx.fillStyle = purgeGreen;
+
+                    fxCtx.lineWidth = 5.5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+                    fxCtx.stroke();
+
+                    fxCtx.lineWidth = 8;
+                    drawCheckmarkPath(fxCtx, r * 1.12, checkP);
+
+                    fxCtx.font = '800 ' + Math.max(15, Math.round(r * 0.28)) + 'px Inter, sans-serif';
+                    fxCtx.textAlign = 'center';
+                    fxCtx.textBaseline = 'top';
+                    fxCtx.fillText('Вирус успешно удален', 0, r * 0.98);
+                    fxCtx.restore();
+                } else if (code === 't' && scannerInfo) {
+                    const completeColor = '#22c55e';
+                    const waitColor = '#fbbf24';
+                    const isComplete = scannerInfo.stage === 'complete';
+                    const isWaiting = scannerInfo.stage === 'waiting';
+                    const activeCol = isComplete ? completeColor : (isWaiting ? waitColor : col);
+
+                    fxCtx.save();
+                    fxCtx.translate(0, -r * 0.14);
+                    fxCtx.strokeStyle = activeCol;
+                    fxCtx.fillStyle = activeCol;
+
+                    if (!isComplete) {
+                        fxCtx.lineWidth = 4;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+                        fxCtx.stroke();
+
+                        if (isWaiting) {
+                            const pulseR = r * (0.48 + 0.1 * Math.sin(elapsed * 0.01));
+                            fxCtx.lineWidth = 5;
+                            fxCtx.beginPath();
+                            fxCtx.arc(0, 0, pulseR, 0, Math.PI * 2);
+                            fxCtx.stroke();
+
+                            fxCtx.fillStyle = '#ffffff';
+                            fxCtx.font = '900 ' + Math.max(16, Math.round(r * 0.34)) + 'px Inter, sans-serif';
+                            fxCtx.textAlign = 'center';
+                            fxCtx.textBaseline = 'middle';
+                            fxCtx.fillText('?', 0, 1);
+                        } else {
+                            const sweepAng = (elapsed * 0.0045) % (Math.PI * 2);
+                            fxCtx.save();
+                            fxCtx.rotate(sweepAng);
+                            fxCtx.lineWidth = 4.5;
+                            fxCtx.beginPath();
+                            fxCtx.moveTo(0, 0);
+                            fxCtx.lineTo(r * 0.84, 0);
+                            fxCtx.stroke();
+                            fxCtx.restore();
+                        }
+
+                        fxCtx.fillStyle = '#ffffff';
+                        fxCtx.font = '800 ' + Math.max(15, Math.round(r * 0.28)) + 'px Inter, sans-serif';
+                        fxCtx.textAlign = 'center';
+                        fxCtx.textBaseline = 'top';
+                        fxCtx.fillText(scannerInfo.title, 0, r * 1.02);
+
+                        fxCtx.fillStyle = isWaiting ? '#fde047' : '#a1a1aa';
+                        fxCtx.font = '600 ' + Math.max(11, Math.round(r * 0.18)) + 'px Inter, sans-serif';
+                        fxCtx.fillText(scannerInfo.subLabel, 0, r * 1.34);
+                    } else {
+                        const drawP = msWindow(scannerInfo.confirmElapsed, 0, 380);
+                        const pop = 0.82 + (1 - Math.pow(1 - Math.min(1, scannerInfo.confirmElapsed / 220), 3)) * 0.18;
+                        fxCtx.save();
+                        fxCtx.scale(pop, pop);
+                        fxCtx.lineWidth = 5.5;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+                        fxCtx.stroke();
+
+                        fxCtx.lineWidth = 8;
+                        drawCheckmarkPath(fxCtx, r * 1.12, drawP);
+
+                        fxCtx.font = '900 ' + Math.max(18, Math.round(r * 0.34)) + 'px Inter, sans-serif';
+                        fxCtx.textAlign = 'center';
+                        fxCtx.textBaseline = 'top';
+                        fxCtx.fillText('Complete', 0, r * 1.02);
+                        fxCtx.restore();
+                    }
+
+                    fxCtx.restore();
+                } else if (code === 'h') {
+                    const dlPct = computeDownloadProgress(elapsed);
+                    const pctRounded = Math.round(dlPct);
+                    const isHolding = elapsed >= 2350 && elapsed < 4350;
+                    const checkMorph = msWindow(elapsed, 4750, 5080);
+                    const successColor = '#22c55e';
+
+                    if (elapsed < 4750) {
+                        setFxLabel('ЗАГРУЗКА ' + pctRounded + '% • ' + Math.round(elapsed) + 'MS', isHolding ? '#fbbf24' : col);
+                    } else {
+                        setFxLabel('ЗАГРУЗКА ПРОШЛА УСПЕШНО • 100%', successColor);
+                    }
+
+                    if (checkMorph < 1) {
+                        fxCtx.save();
+                        fxCtx.globalAlpha = Math.max(0, Math.min(1, alpha * (1 - checkMorph)));
+                        fxCtx.translate(0, -r * 0.14);
+
+                        const ringR = r * 0.82;
+                        fxCtx.lineWidth = 6;
+                        fxCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, ringR, 0, Math.PI * 2);
+                        fxCtx.stroke();
+
+                        fxCtx.strokeStyle = isHolding ? '#eab308' : col;
+                        fxCtx.lineWidth = 7;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (dlPct / 100));
+                        fxCtx.stroke();
+
+                        fxCtx.fillStyle = '#ffffff';
+                        fxCtx.font = '900 ' + Math.max(18, Math.round(r * 0.36)) + 'px Inter, sans-serif';
+                        fxCtx.textAlign = 'center';
+                        fxCtx.textBaseline = 'middle';
+                        fxCtx.fillText(pctRounded + '%', 0, -r * 0.14);
+
+                        const statusText = isHolding
+                            ? 'Пауза 2 сек...'
+                            : (elapsed < 650 ? 'Быстрый старт...' : (elapsed < 2350 ? 'Замедление...' : 'Завершение...'));
+                        fxCtx.fillStyle = isHolding ? '#fde047' : '#a1a1aa';
+                        fxCtx.font = '700 ' + Math.max(12, Math.round(r * 0.21)) + 'px Inter, sans-serif';
+                        fxCtx.fillText(statusText, 0, r * 0.96);
+
+                        fxCtx.restore();
+                    }
+
+                    if (elapsed >= 4750) {
+                        const drawCheck = msWindow(elapsed, 4780, 5120);
+                        fxCtx.save();
+                        fxCtx.globalAlpha = Math.max(0, Math.min(1, alpha * Math.min(1, checkMorph * 1.8)));
+                        fxCtx.translate(0, -r * 0.16);
+                        fxCtx.strokeStyle = successColor;
+                        fxCtx.fillStyle = successColor;
+
+                        fxCtx.lineWidth = 5.5;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+                        fxCtx.stroke();
+
+                        fxCtx.lineWidth = 7.5;
+                        drawCheckmarkPath(fxCtx, r * 1.1, drawCheck);
+
+                        fxCtx.font = '800 ' + Math.max(14, Math.round(r * 0.27)) + 'px Inter, sans-serif';
+                        fxCtx.textAlign = 'center';
+                        fxCtx.textBaseline = 'top';
+                        fxCtx.fillText('Загрузка прошла успешно', 0, r * 0.96);
+                        fxCtx.restore();
+                    }
+                } else if (code === '/') {
+                    setFxLabel('WI-FI СИГНАЛ • ' + Math.round(elapsed) + 'MS', '#38bdf8');
+                    const originY = r * 0.56;
+                    const radii = [r * 0.42, r * 0.76, r * 1.1, r * 1.44];
+                    const spanHalf = Math.PI * 0.28;
+
+                    for (let arcIdx = 0; arcIdx < radii.length; arcIdx++) {
+                        const wavePhase = ((elapsed / 540) - arcIdx * 0.26) % 1;
+                        const activeWave = wavePhase >= 0 ? wavePhase : (1 + wavePhase);
+                        const strength = 0.25 + Math.sin(activeWave * Math.PI) * 0.75;
+
+                        fxCtx.save();
+                        fxCtx.globalAlpha = Math.max(0.18, Math.min(1, alpha * strength));
+                        fxCtx.lineWidth = 5.5;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, originY, radii[arcIdx], -Math.PI / 2 - spanHalf, -Math.PI / 2 + spanHalf);
+                        fxCtx.stroke();
+                        fxCtx.restore();
+                    }
+
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, originY, r * 0.15, 0, Math.PI * 2);
+                    fxCtx.fill();
+                } else if (code === '1' || code === '7' || code === 'p') {
+                    const circleP = msWindow(elapsed, 0, 260);
+                    const checkP = msWindow(elapsed, 220, 480);
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.88, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * circleP);
+                    fxCtx.stroke();
+
+                    fxCtx.lineWidth = 7;
+                    drawCheckmarkPath(fxCtx, r * 1.1, checkP);
+                } else if (code === '2' || code === '8') {
+                    const s1 = msWindow(elapsed, 30, 200);
+                    const s2 = msWindow(elapsed, 190, 380);
+                    fxCtx.lineWidth = 7.5;
+                    if (s1 > 0) {
+                        fxCtx.beginPath();
+                        fxCtx.moveTo(-r * 0.55, -r * 0.55);
+                        fxCtx.lineTo(-r * 0.55 + r * 1.1 * s1, -r * 0.55 + r * 1.1 * s1);
+                        fxCtx.stroke();
+                    }
+                    if (s2 > 0) {
+                        fxCtx.beginPath();
+                        fxCtx.moveTo(r * 0.55, -r * 0.55);
+                        fxCtx.lineTo(r * 0.55 - r * 1.1 * s2, -r * 0.55 + r * 1.1 * s2);
+                        fxCtx.stroke();
+                    }
+                } else if (code === '+') {
+                    const gP = msWindow(elapsed, 0, 320);
+                    const arm = r * (0.3 + gP * 0.55);
+                    fxCtx.lineWidth = 8;
+                    fxCtx.beginPath();
+                    fxCtx.moveTo(-arm, 0); fxCtx.lineTo(arm, 0);
+                    fxCtx.moveTo(0, -arm); fxCtx.lineTo(0, arm);
+                    fxCtx.stroke();
+                } else if (code === '-') {
+                    const sP = msWindow(elapsed, 0, 320);
+                    const wBeam = r * (0.35 + sP * 0.7);
+                    fxCtx.lineWidth = 8.5;
+                    fxCtx.beginPath();
+                    fxCtx.moveTo(-wBeam, 0);
+                    fxCtx.lineTo(wBeam, 0);
+                    fxCtx.stroke();
+                } else if (code === '5' || code === 'c' || code === 'j' || code === 'k') {
+                    const isDown = code === 'k';
+                    const bars = 4;
+                    const bw = r * 0.24;
+                    for (let i = 0; i < bars; i++) {
+                        const bp = msWindow(elapsed, i * 65, i * 65 + 280);
+                        const bh = r * (0.32 + i * 0.16) * (0.3 + bp * 0.7);
+                        const bx = -r * 0.65 + i * (r * 0.4);
+                        const by = isDown ? (-r * 0.45 + bp * r * 0.22) : (r * 0.52 - bh);
+                        fxCtx.fillRect(bx, by, bw, bh);
+                    }
+                } else if (code === '9' || code === '0') {
+                    const isUnlock = code === '9';
+                    const latchP = msWindow(elapsed, 120, 460);
+                    const lift = isUnlock ? (-r * 0.25 * latchP) : (-r * 0.25 * (1 - latchP));
+                    const bw = r * 0.9;
+                    const bh = r * 0.72;
+                    fxCtx.lineWidth = 4.5;
+                    fxCtx.strokeRect(-bw * 0.5, -bh * 0.08, bw, bh);
+                    fxCtx.save();
+                    fxCtx.translate(0, lift);
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, -bh * 0.08, bw * 0.3, Math.PI, 0, false);
+                    fxCtx.stroke();
+                    fxCtx.restore();
+                } else if (code === 'q' || code === 'z') {
+                    const liftP = Math.sin(Math.min(1, p * 1.2) * Math.PI);
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, r * 0.35 - liftP * r * 0.9, r * 0.45, 0, Math.PI * 2);
+                    fxCtx.stroke();
+                } else if (code === 'w' || code === 'x') {
+                    const reach = r * (0.4 + Math.min(1, p * 2.2) * 0.9);
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.moveTo(-reach, 0);
+                    fxCtx.lineTo(0, -r * 0.25);
+                    fxCtx.lineTo(0, r * 0.25);
+                    fxCtx.lineTo(reach, 0);
+                    fxCtx.stroke();
+                } else if (code === 'e' || code === 'l') {
+                    for (let ring = 1; ring <= 2; ring++) {
+                        const wp = ((elapsed / 650) + ring * 0.4) % 1;
+                        fxCtx.save();
+                        fxCtx.globalAlpha = alpha * (1 - wp) * 0.75;
+                        fxCtx.lineWidth = 4;
+                        fxCtx.beginPath();
+                        fxCtx.arc(0, 0, r * (0.45 + wp * 0.95), 0, Math.PI * 2);
+                        fxCtx.stroke();
+                        fxCtx.restore();
+                    }
+                } else if (code === 'r' || code === 'm') {
+                    fxCtx.lineWidth = 4.5;
+                    fxCtx.beginPath();
+                    for (let i = 0; i < 10; i++) {
+                        const rad = i % 2 === 0 ? r * 0.85 : r * 0.4;
+                        const a = p * Math.PI * 1.2 - Math.PI / 2 + (i * Math.PI) / 5;
+                        const x = Math.cos(a) * rad;
+                        const y = Math.sin(a) * rad;
+                        if (i === 0) fxCtx.moveTo(x, y);
+                        else fxCtx.lineTo(x, y);
+                    }
+                    fxCtx.closePath();
+                    fxCtx.stroke();
+                } else if (code === 'y') {
+                    const ringP = Math.min(1, p * 1.3);
+                    fxCtx.lineWidth = 6 * (1 - ringP * 0.5);
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * (0.35 + ringP * 1.15), 0, Math.PI * 2);
+                    fxCtx.stroke();
+                } else if (code === 'v') {
+                    for (let g = 0; g < 4; g++) {
+                        const gy = -r * 0.5 + g * (r * 0.34);
+                        const gx = Math.sin(elapsed * 0.05 + g * 1.8) * r * 0.32;
+                        fxCtx.fillRect(gx - r * 0.55, gy, r * 1.1, 5);
+                    }
+                } else if (code === 'b') {
+                    const shieldPop = 0.85 + Math.sin(Math.min(1, p * 1.2) * Math.PI) * 0.18;
+                    const tilt = Math.sin(p * Math.PI * 2) * 0.06;
+                    fxCtx.save();
+                    fxCtx.scale(shieldPop, shieldPop);
+                    drawShieldLogoCanvas(fxCtx, r * 0.88, col, tilt);
+                    fxCtx.restore();
+                } else if (code === 'c') {
+                    const coinFlip = 0.28 + 0.72 * Math.abs(Math.cos(p * Math.PI * 1.5));
+                    const coinLift = -Math.sin(Math.min(1, p * 1.15) * Math.PI) * r * 0.28;
+                    fxCtx.save();
+                    fxCtx.translate(0, coinLift);
+                    drawCoinLogoCanvas(fxCtx, r * 0.86, col, coinFlip);
+                    fxCtx.restore();
+                } else if (code === 'n' || code === 'g') {
+                    fxCtx.save();
+                    fxCtx.rotate(p * Math.PI * 2);
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.8, 0.25, Math.PI * 0.85);
+                    fxCtx.stroke();
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.8, Math.PI + 0.25, Math.PI * 1.85);
+                    fxCtx.stroke();
+                    fxCtx.restore();
+                } else if (code === 'f' || code === 'u') {
+                    const stampP = msWindow(elapsed, 80, 320);
+                    const sc = stampP > 0 ? (1.25 - (1 - Math.pow(1 - stampP, 3)) * 0.25) : 1.25;
+                    fxCtx.save();
+                    fxCtx.scale(sc, sc);
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+                    fxCtx.stroke();
+                    fxCtx.restore();
+                } else if (code === 'i') {
+                    const cols = 4;
+                    const cw = r * 0.24;
+                    for (let cIdx = 0; cIdx < cols; cIdx++) {
+                        const cp = msWindow(elapsed, cIdx * 75, cIdx * 75 + 280);
+                        const ch = r * (0.35 + cIdx * 0.18) * (0.25 + cp * 0.75);
+                        const xPos = -r * 0.65 + cIdx * (r * 0.42);
+                        fxCtx.fillRect(xPos, r * 0.52 - ch, cw, ch);
+                    }
+                } else {
+                    const pulse = 0.85 + Math.sin(p * Math.PI) * 0.2;
+                    fxCtx.lineWidth = 5;
+                    fxCtx.beginPath();
+                    fxCtx.arc(0, 0, r * pulse, 0, Math.PI * 2);
+                    fxCtx.stroke();
+                }
+
+                fxCtx.restore();
+            }
+
+            function triggerEffectVisual(soundId, t0PerfMs, overrideSpec, isVirusPurge) {
+                const code = String(soundId).toLowerCase();
+                const spec = overrideSpec || PAD_TIMELINES[code];
+                if (!spec) return;
+
+                if (hideStageTimer) {
+                    window.clearTimeout(hideStageTimer);
+                    hideStageTimer = 0;
+                }
+
+                const t0 = typeof t0PerfMs === 'number' ? t0PerfMs : performance.now();
+                activePad = code;
+                isPlaying = true;
+                scannerWaiting = false;
+                setPlaybackLock(true, code);
+                startButtonLoader(code, spec.totalMs, t0);
+
+                fxStage.classList.remove('is-awaiting-confirm');
+
+                activeEffect = {
+                    code: code,
+                    name: spec.name,
+                    color: spec.color,
+                    duration: spec.totalMs,
+                    startTime: t0,
+                    liquid: Boolean(state.liquid),
+                    confirmedAtMs: null,
+                    virusPurge: Boolean(isVirusPurge)
+                };
+
+                if (isVirusPurge) {
+                    setFxLabel('ВИРУС УСПЕШНО УДАЛЕН • 0MS', '#22c55e');
+                } else if (code === '!') {
+                    setFxLabel('ВНИМАНИЕ: ОБНАРУЖЕН ВИРУС • 0MS', '#ef4444');
+                } else if (code === 't') {
+                    setFxLabel('СКАНИРОВАНИЕ • 0MS', spec.color);
+                } else if (code === 'h') {
+                    setFxLabel('ЗАГРУЗКА 0% • 0MS', spec.color);
+                } else if (code === '/') {
+                    setFxLabel('WI-FI СИГНАЛ • 0MS', spec.color);
+                } else {
+                    setFxLabel(spec.name.toUpperCase() + ' • 0MS', spec.color);
+                }
+
+                resizeFxCanvas();
+                fxStage.classList.add('is-active');
+                drawEffectFrame(t0);
+                scheduleRenderLoop();
+            }
+
+            /* =================================================================
+               5. IDLE-PAUSED RAF LOOP WITH CLAMPED DELTA
+               ================================================================= */
+            const boardFpsBadge = document.getElementById('board-fps-badge');
+            const settingsLiveFpsText = document.getElementById('settings-live-fps-text');
+
+            let lastRenderTime = performance.now();
+            let fpsFrames = 0;
+            let fpsSampleStart = performance.now();
+            let rafId = 0;
+
+            function hasWorkToRender() {
+                return Boolean(isPlaying && activeEffect) || loaderActiveByCode.size > 0;
+            }
+
+            function scheduleRenderLoop() {
+                if (!rafId && hasWorkToRender()) {
+                    lastRenderTime = performance.now();
+                    rafId = window.requestAnimationFrame(renderLoop);
+                }
+            }
+
+            function renderLoop(now) {
+                rafId = 0;
+                if (!hasWorkToRender()) {
+                    return;
+                }
+                rafId = window.requestAnimationFrame(renderLoop);
+
+                const target = Number(state.fps) || 60;
+                const gap = target >= 120 ? 0 : (1000 / target) - 0.5;
+                const rawDt = now - lastRenderTime;
+                const dt = Math.min(rawDt, 50);
+                if (rawDt < gap) return;
+                lastRenderTime = now - (gap > 0 ? (dt % gap) : 0);
+
+                updateButtonLoaders(now, false);
+                if (activeEffect) {
+                    drawEffectFrame(now);
+                }
+
+                fpsFrames++;
+                if (now - fpsSampleStart >= 500) {
+                    const measured = Math.max(1, Math.round((fpsFrames * 1000) / (now - fpsSampleStart)));
+                    fpsFrames = 0;
+                    fpsSampleStart = now;
+                    if (boardFpsBadge) boardFpsBadge.textContent = measured + ' FPS';
+                    if (settingsLiveFpsText) settingsLiveFpsText.textContent = 'Текущий FPS: ' + measured;
+                }
+            }
+
+            window.addEventListener('resize', resizeFxCanvas);
+
+            /* =================================================================
+               6. SETTINGS MODAL & UI SYNC
+               ================================================================= */
+            const settingsBackdrop = document.getElementById('settings-backdrop');
+            const settingsFpsLabel = document.getElementById('settings-fps-label');
+            const lightingSlider = document.getElementById('lighting-slider');
+            const lightingValue = document.getElementById('lighting-value');
+            const btnToggleStyle = document.getElementById('btn-toggle-style');
+            const styleTitle = document.getElementById('style-title');
+            const styleDesc = document.getElementById('style-desc');
+            const fpsButtons = Array.prototype.slice.call(document.querySelectorAll('.fps-btn'));
+            const themeButtons = Array.prototype.slice.call(document.querySelectorAll('.theme-btn'));
+
+            function applySettingsUI() {
+                const themeObj = THEMES[state.theme] || THEMES.blue;
+                document.documentElement.style.setProperty('--accent', themeObj.color);
+                document.documentElement.style.setProperty('--accent-glow', themeObj.glow);
+                document.documentElement.style.setProperty('--light-intensity', (state.lighting / 100).toFixed(2));
+
+                if (settingsFpsLabel) settingsFpsLabel.textContent = state.fps >= 120 ? '120+ FPS' : state.fps + ' FPS';
+                if (lightingSlider) lightingSlider.value = String(state.lighting);
+                if (lightingValue) lightingValue.textContent = state.lighting + '%';
+
+                for (let i = 0; i < fpsButtons.length; i++) {
+                    const b = fpsButtons[i];
+                    const active = Number(b.getAttribute('data-fps')) === Number(state.fps);
+                    b.style.borderColor = active ? themeObj.color : '';
+                    b.style.backgroundColor = active ? themeObj.glow : '';
+                    b.style.color = active ? '#ffffff' : '';
+                }
+
+                for (let i = 0; i < themeButtons.length; i++) {
+                    const b = themeButtons[i];
+                    const active = b.getAttribute('data-theme') === state.theme;
+                    b.style.borderColor = active ? themeObj.color : '';
+                    b.style.backgroundColor = active ? themeObj.glow : '';
+                }
+
+                if (btnToggleStyle) btnToggleStyle.textContent = state.liquid ? 'Водянистый' : 'Telegram';
+                if (styleTitle) styleTitle.textContent = state.liquid ? 'Водянистый режим' : 'Стиль Telegram';
+                if (styleDesc) {
+                    styleDesc.textContent = state.liquid
+                        ? 'Мягкое волновое колебание и упругий отклик'
+                        : 'Плавная пружина и чистое затухание';
+                }
+            }
+
+            function updateState(patch) {
+                state = saveSettings(Object.assign({}, state, patch));
+                applySettingsUI();
+                resizeFxCanvas();
+            }
+
+            function openSettingsModal() {
+                ensureAudio();
+                if (settingsBackdrop) settingsBackdrop.classList.add('is-open');
+            }
+
+            function closeSettingsModal() {
+                if (settingsBackdrop) settingsBackdrop.classList.remove('is-open');
+            }
+
+            document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
+            document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
+            settingsBackdrop.addEventListener('click', function (e) {
+                if (e.target === settingsBackdrop) closeSettingsModal();
+            });
+
+            document.getElementById('btn-reset-settings').addEventListener('click', function () {
+                ensureAudio();
+                updateState(DEFAULT_SETTINGS);
+            });
+
+            btnToggleStyle.addEventListener('click', function () {
+                ensureAudio();
+                updateState({ liquid: !state.liquid });
+            });
+
+            lightingSlider.addEventListener('input', function (e) {
+                updateState({ lighting: Number(e.target.value) });
+            });
+
+            for (let i = 0; i < fpsButtons.length; i++) {
+                fpsButtons[i].addEventListener('click', function () {
+                    ensureAudio();
+                    updateState({ fps: Number(this.getAttribute('data-fps')) });
+                });
+            }
+
+            for (let i = 0; i < themeButtons.length; i++) {
+                themeButtons[i].addEventListener('click', function () {
+                    ensureAudio();
+                    updateState({ theme: this.getAttribute('data-theme') });
+                });
+            }
+
+            /* =================================================================
+               7. SCROLL-SAFE SINGLE-FIRE INPUT & PLAYBACK LOCK
+               ================================================================= */
+            const SCROLL_THRESHOLD_PX = 10;
+            const padPressMap = Object.create(null);
+            const activePointers = new Map();
+            let suppressClicksUntil = 0;
+
+            function getTracker(code) {
+                if (!padPressMap[code]) {
+                    padPressMap[code] = { pointerDown: false, keyDown: false, lastPointerMs: 0, lastFireMs: 0 };
+                }
+                return padPressMap[code];
+            }
+
+            function clearAllPointerTrackers() {
+                activePointers.clear();
+                Object.keys(padPressMap).forEach(function (k) {
+                    padPressMap[k].pointerDown = false;
+                });
+            }
+
+            function pulsePad(btn) {
+                if (!btn) return;
+                btn.classList.add('is-pressed');
+                const prev = buttonPressTimers.get(btn);
+                if (prev) window.clearTimeout(prev);
+                const tId = window.setTimeout(function () {
+                    buttonPressTimers.delete(btn);
+                    btn.classList.remove('is-pressed');
+                }, 140);
+                buttonPressTimers.set(btn, tId);
+            }
+
+            function triggerPadOnce(soundId, source, btnEl) {
+                const code = String(soundId || '').toLowerCase();
+                if (!PAD_TIMELINES[code]) return;
+
+                /* Block other pads while an animation/sound is active */
+                if (isPlaying && activePad && activePad !== code) {
+                    return;
+                }
+
+                /* If pressing the currently active pad: confirm Scanner waiting state */
+                if (isPlaying && activePad === code) {
+                    if (code === 't' && scannerWaiting && activeEffect && !activeEffect.virusPurge) {
+                        if (confirmScannerRequest()) {
+                            pulsePad(btnEl || soundButtonsByCode.get(code) || null);
+                        }
+                    }
+                    return;
+                }
+
+                const now = performance.now();
+                if (source === 'click' && now < suppressClicksUntil) return;
+
+                const tr = getTracker(code);
+                if (source === 'pointer') {
+                    if (tr.pointerDown && (now - tr.lastPointerMs < 650)) return;
+                    tr.pointerDown = true;
+                    tr.lastPointerMs = now;
+                } else if (source === 'key') {
+                    if (tr.keyDown) return;
+                    tr.keyDown = true;
+                } else if (source === 'click') {
+                    if (tr.pointerDown || (now - tr.lastPointerMs < 550)) {
+                        tr.pointerDown = false;
+                        return;
+                    }
+                }
+
+                if (now - tr.lastFireMs < 85) return;
+                tr.lastFireMs = now;
+
+                if (code === '!') {
+                    virusDetected = true;
+                    playSoundById(code, now, PAD_TIMELINES['!']);
+                    triggerEffectVisual(code, now, PAD_TIMELINES['!'], false);
+                } else if (code === 't' && virusDetected) {
+                    virusDetected = false;
+                    playSoundById(code, now, VIRUS_PURGE_TIMELINE);
+                    triggerEffectVisual(code, now, VIRUS_PURGE_TIMELINE, true);
+                } else {
+                    playSoundById(code, now, PAD_TIMELINES[code]);
+                    triggerEffectVisual(code, now, PAD_TIMELINES[code], false);
+                }
+
+                pulsePad(btnEl || soundButtonsByCode.get(code) || null);
+            }
+
+            function clearPointerForCode(code) {
+                const tr = getTracker(code);
+                tr.pointerDown = false;
+            }
+
+            soundButtonsByCode.forEach(function (btn, sid) {
+                btn.addEventListener('pointerdown', function (ev) {
+                    if (isPlaying && activePad && activePad !== sid) return;
+                    if (ev.pointerType !== 'mouse') {
+                        activePointers.set(ev.pointerId, {
+                            pointerId: ev.pointerId,
+                            x: ev.clientX || 0,
+                            y: ev.clientY || 0,
+                            sid: sid,
+                            btn: btn,
+                            scrolled: false
+                        });
+                        return;
+                    }
+                    triggerPadOnce(sid, 'pointer', btn);
+                }, { passive: true });
+
+                btn.addEventListener('pointermove', function (ev) {
+                    const entry = activePointers.get(ev.pointerId);
+                    if (!entry || entry.sid !== sid || entry.scrolled) return;
+                    const dx = Math.abs((ev.clientX || 0) - entry.x);
+                    const dy = Math.abs((ev.clientY || 0) - entry.y);
+                    if (dx > SCROLL_THRESHOLD_PX || dy > SCROLL_THRESHOLD_PX) {
+                        entry.scrolled = true;
+                        suppressClicksUntil = performance.now() + 450;
+                        clearPointerForCode(sid);
+                        btn.classList.remove('is-pressed');
+                    }
+                }, { passive: true });
+
+                btn.addEventListener('pointerup', function () {
+                    clearPointerForCode(sid);
+                }, { passive: true });
+
+                btn.addEventListener('pointercancel', function () {
+                    clearPointerForCode(sid);
+                    btn.classList.remove('is-pressed');
+                }, { passive: true });
+
+                btn.addEventListener('lostpointercapture', function (ev) {
+                    const entry = activePointers.get(ev.pointerId);
+                    if (entry && entry.sid === sid) activePointers.delete(ev.pointerId);
+                    clearPointerForCode(sid);
+                    btn.classList.remove('is-pressed');
+                }, { passive: true });
+
+                btn.addEventListener('click', function () {
+                    if (isPlaying && activePad && activePad !== sid) return;
+                    if (performance.now() < suppressClicksUntil) return;
+                    triggerPadOnce(sid, 'click', btn);
+                });
+            });
+
+            window.addEventListener('pointermove', function (ev) {
+                const entry = activePointers.get(ev.pointerId);
+                if (!entry) return;
+                const dx = Math.abs((ev.clientX || 0) - entry.x);
+                const dy = Math.abs((ev.clientY || 0) - entry.y);
+                if (dx > SCROLL_THRESHOLD_PX || dy > SCROLL_THRESHOLD_PX) {
+                    entry.scrolled = true;
+                    suppressClicksUntil = performance.now() + 450;
+                    clearPointerForCode(entry.sid);
+                    entry.btn.classList.remove('is-pressed');
+                }
+            }, { passive: true });
+
+            window.addEventListener('pointerup', function (ev) {
+                const entry = activePointers.get(ev.pointerId);
+                if (entry) {
+                    activePointers.delete(ev.pointerId);
+                    if (!entry.scrolled && (!isPlaying || !activePad || activePad === entry.sid)) {
+                        triggerPadOnce(entry.sid, 'pointer', entry.btn);
+                    }
+                    clearPointerForCode(entry.sid);
+                }
+                clearAllPointerTrackers();
+            }, { passive: true });
+
+            window.addEventListener('pointercancel', function () {
+                clearAllPointerTrackers();
+                suppressClicksUntil = performance.now() + 350;
+                clearAllPressedClasses();
+            }, { passive: true });
+
+            window.addEventListener('blur', function () {
+                clearAllPointerTrackers();
+                clearAllPressedClasses();
+            });
+
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    clearAllPointerTrackers();
+                    clearAllPressedClasses();
+                }
+            });
+
+            window.addEventListener('keydown', function (e) {
+                if (e.repeat) return;
+                if (e.key === 'Escape') {
+                    if (settingsBackdrop && settingsBackdrop.classList.contains('is-open')) {
+                        closeSettingsModal();
+                    }
+                    return;
+                }
+                if (settingsBackdrop && settingsBackdrop.classList.contains('is-open')) return;
+
+                if ((e.key === ' ' || e.key === 'Enter') && isPlaying && activePad === 't' && scannerWaiting && activeEffect && !activeEffect.virusPurge) {
+                    e.preventDefault();
+                    confirmScannerRequest();
+                    return;
+                }
+
+                const code = String(e.key || '').toLowerCase();
+                if (PAD_TIMELINES[code]) {
+                    triggerPadOnce(code, 'key', soundButtonsByCode.get(code) || null);
+                }
+            });
+
+            window.addEventListener('keyup', function (e) {
+                const code = String(e.key || '').toLowerCase();
+                if (PAD_TIMELINES[code]) {
+                    getTracker(code).keyDown = false;
+                }
+            });
+
+            resetPlaybackState();
+            applySettingsUI();
+            resizeFxCanvas();
+        })();
+    </script>
+</body>
+</html>
